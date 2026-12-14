@@ -43,7 +43,6 @@ bool f_wakeup_prepare  = 0;
 uint8_t  func_tab[32]     = {0};
 uint8_t  sync_lost        = 0;
 uint8_t  disconnect_delay = 0;
-bool     uart_repeat_flag = 0;
 uint32_t uart_rpt_timer   = 0;
 uint32_t dequeue_delay       = 0;
 
@@ -476,9 +475,7 @@ uint8_t uart_send_cmd(uint8_t cmd, uint8_t wait_ack, uint8_t delayms) {
 
     f_uart_ack = 0;
 
-    uart_repeat_flag = 1;
     uart_send_bytes(Usart_Mgr.TXDBuf, Usart_Mgr.TXDBuf[3] + 5);
-    uart_repeat_flag = 0;
 
     if (wait_ack) {
         while (wait_ack--) {
@@ -586,39 +583,22 @@ void dev_sts_sync(void) {
  * @param Length data length
  */
 void uart_send_bytes(uint8_t *Buffer, uint32_t Length) {
-    if (uart_repeat_flag) {
-        for (uint8_t i = 0; i < uart_repeat_flag; i++)
-        {
-            Usart_Mgr.RXCmd = CMD_NULL; // reset before command sends.
-            // Restrict to one command per ms for stability?
-            if (timer_elapsed32(Usart_Mgr.TXLastCmdTm) < 1) {
-                wait_ms(1);
-            }
-            gpio_write_pin_low(NRF_WAKEUP_PIN);
-            wait_us(50);
-            uart_transmit(Buffer, Length);
-            wait_us(50 + Length * 32);
-            gpio_write_pin_high(NRF_WAKEUP_PIN);
-
-            wait_us(200);
-            Usart_Mgr.TXLastCmdTm = timer_read32();
-        }
-    } else {
-            Usart_Mgr.RXCmd = CMD_NULL; // reset before command sends.
-            // Restrict to one command per ms for stability?
-            if (timer_elapsed32(Usart_Mgr.TXLastCmdTm) < 1) {
-                wait_ms(1);
-            }
-            gpio_write_pin_low(NRF_WAKEUP_PIN);
-            wait_us(50);
-
-            uart_transmit(Buffer, Length);
-
-            wait_us(50 + Length * 32);
-            gpio_write_pin_high(NRF_WAKEUP_PIN);
-            wait_us(200);
-            Usart_Mgr.TXLastCmdTm = timer_read32();
+    // Nuphy sends reports 3 times here, but
+    // the repeat logic in uart_send_report_repeat
+    // created by JinCao and continued by ryodeushii
+    // is debatably more advanced.
+    Usart_Mgr.RXCmd = CMD_NULL; // reset before command sends.
+    // Restrict to one command per ms for stability?
+    if (timer_elapsed32(Usart_Mgr.TXLastCmdTm) < 1) {
+        wait_ms(1);
     }
+    gpio_write_pin_low(NRF_WAKEUP_PIN);
+    wait_us(50);
+    uart_transmit(Buffer, Length);
+    wait_us(50 + Length * 32);
+    gpio_write_pin_high(NRF_WAKEUP_PIN);
+    wait_us(200);
+    Usart_Mgr.TXLastCmdTm = timer_read32();
 }
 
 /**
@@ -664,11 +644,7 @@ void uart_send_report(uint8_t report_type, uint8_t *report_buf, uint8_t report_s
     memcpy(&Usart_Mgr.TXDBuf[4], report_buf, report_size);
     Usart_Mgr.TXDBuf[4 + report_size] = get_checksum(&Usart_Mgr.TXDBuf[4], report_size);
 
-    uart_repeat_flag = 3; // Was originally a flag, but now driving the number of repeats.
-
     uart_send_bytes(&Usart_Mgr.TXDBuf[0], report_size + 5);
-
-    uart_repeat_flag = 0;
 
     uart_rpt_timer = timer_read32(); // reset uart repeat timer.
 }
