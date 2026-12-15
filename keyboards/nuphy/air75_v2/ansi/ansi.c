@@ -933,8 +933,6 @@ bool rgb_matrix_indicators_advanced_kb(uint8_t led_min, uint8_t led_max) {
         }
     }
 
-    user_set_rgb_color(RGB_MATRIX_LED_COUNT - 1, 0, 0, 0);
-
     if (kb_config.toggle_custom_keys_highlight) {
         uint8_t layer = get_highest_layer(layer_state);
         switch (layer) {
