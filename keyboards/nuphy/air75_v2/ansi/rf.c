@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <stdint.h>
+#include <string.h>
 #include "kb_util.h"
 #include "uart.h" // qmk uart.h
 #include "ansi.h"
@@ -65,6 +66,46 @@ void    uart_init(uint32_t baud); // qmk uart.c
 void    uart_send_report(uint8_t report_type, uint8_t *report_buf, uint8_t report_size);
 void    uart_send_bytes(uint8_t *Buffer, uint32_t Length);
 uint8_t get_checksum(uint8_t *buf, uint8_t len);
+
+// Device names sent to the RF module, overridable from a keymap's config.h. Before
+// ryodeushii (cad44420ad, b6d20aad57) these were spelled out byte by byte in
+// uart_send_cmd(). Unlike ryodeushii's version, the separator is part of the Bluetooth
+// name rather than appended, so the default stays "NuPhy Air75 V2-" exactly.
+#ifndef NUPHY_BLE_NAME
+#    define NUPHY_BLE_NAME "NuPhy Air75 V2-"
+#endif
+#ifndef NUPHY_24G_NAME
+#    define NUPHY_24G_NAME "NuPhy Air75 V2 Dongle"
+#endif
+
+// Each command is TXDBuf[0..2] header, [3] data length, the data, then a checksum, and
+// must fit in UART_MAX_LEN.
+_Static_assert(6 + (sizeof(NUPHY_BLE_NAME) - 1) + 1 <= UART_MAX_LEN, "NUPHY_BLE_NAME is too long");
+_Static_assert(6 + (sizeof(NUPHY_24G_NAME) - 1) * 2 + 1 <= UART_MAX_LEN, "NUPHY_24G_NAME is too long");
+
+// Bluetooth name, ASCII: [4] = 1, [5] = name length, then the name.
+static void set_ble_name_command(const char *name) {
+    const uint8_t name_len = (uint8_t)strlen(name);
+    Usart_Mgr.TXDBuf[3]    = name_len + 2;
+    Usart_Mgr.TXDBuf[4]    = 1;
+    Usart_Mgr.TXDBuf[5]    = name_len;
+    memcpy(&Usart_Mgr.TXDBuf[6], name, name_len);
+    Usart_Mgr.TXDBuf[6 + name_len] = get_checksum(Usart_Mgr.TXDBuf + 4, Usart_Mgr.TXDBuf[3]);
+}
+
+// 2.4G dongle name, UTF-16LE: [4] = [3], [5] = 3 (fixed), then the name. The high bytes
+// are written as zero here; ryodeushii's version relied on uart_send_cmd()'s memset.
+static void set_24g_name_command(const char *name) {
+    const uint8_t name_len = (uint8_t)strlen(name);
+    Usart_Mgr.TXDBuf[3]    = name_len * 2 + 2;
+    Usart_Mgr.TXDBuf[4]    = Usart_Mgr.TXDBuf[3];
+    Usart_Mgr.TXDBuf[5]    = 3;
+    for (uint8_t i = 0; i < name_len; i++) {
+        Usart_Mgr.TXDBuf[6 + i * 2]     = (uint8_t)name[i];
+        Usart_Mgr.TXDBuf[6 + i * 2 + 1] = 0;
+    }
+    Usart_Mgr.TXDBuf[6 + name_len * 2] = get_checksum(Usart_Mgr.TXDBuf + 4, Usart_Mgr.TXDBuf[3]);
+}
 void    uart_receive_pro(void);
 void    break_all_key(void);
 
@@ -389,54 +430,12 @@ uint8_t uart_send_cmd(uint8_t cmd, uint8_t wait_ack, uint8_t delayms) {
         }
 
         case CMD_SET_NAME: {
-            Usart_Mgr.TXDBuf[3]  = 17;
-            Usart_Mgr.TXDBuf[4]  = 1;
-            Usart_Mgr.TXDBuf[5]  = 15;
-            Usart_Mgr.TXDBuf[6]  = 'N';
-            Usart_Mgr.TXDBuf[7]  = 'u';
-            Usart_Mgr.TXDBuf[8]  = 'P';
-            Usart_Mgr.TXDBuf[9]  = 'h';
-            Usart_Mgr.TXDBuf[10] = 'y';
-            Usart_Mgr.TXDBuf[11] = ' ';
-            Usart_Mgr.TXDBuf[12] = 'A';
-            Usart_Mgr.TXDBuf[13] = 'i';
-            Usart_Mgr.TXDBuf[14] = 'r';
-            Usart_Mgr.TXDBuf[15] = '7';
-            Usart_Mgr.TXDBuf[16] = '5';
-            Usart_Mgr.TXDBuf[17] = ' ';
-            Usart_Mgr.TXDBuf[18] = 'V';
-            Usart_Mgr.TXDBuf[19] = '2';
-            Usart_Mgr.TXDBuf[20] = '-';
-            Usart_Mgr.TXDBuf[21] = get_checksum(Usart_Mgr.TXDBuf + 4, Usart_Mgr.TXDBuf[3]);
+            set_ble_name_command(NUPHY_BLE_NAME);
             break;
         }
 
         case CMD_SET_24G_NAME: {
-            Usart_Mgr.TXDBuf[3]  = 44;  // uart data len
-            Usart_Mgr.TXDBuf[4]  = 44;  // name valid len
-            Usart_Mgr.TXDBuf[5]  = 3;   // 固定
-            Usart_Mgr.TXDBuf[6]  = 'N';
-            Usart_Mgr.TXDBuf[8]  = 'u';
-            Usart_Mgr.TXDBuf[10] = 'P';
-            Usart_Mgr.TXDBuf[12] = 'h';
-            Usart_Mgr.TXDBuf[14] = 'y';
-            Usart_Mgr.TXDBuf[16] = ' ';
-            Usart_Mgr.TXDBuf[18] = 'A';
-            Usart_Mgr.TXDBuf[20] = 'i';
-            Usart_Mgr.TXDBuf[22] = 'r';
-            Usart_Mgr.TXDBuf[24] = '7';
-            Usart_Mgr.TXDBuf[26] = '5';
-            Usart_Mgr.TXDBuf[28] = ' ';
-            Usart_Mgr.TXDBuf[30] = 'V';
-            Usart_Mgr.TXDBuf[32] = '2';
-            Usart_Mgr.TXDBuf[34] = ' ';
-            Usart_Mgr.TXDBuf[36] = 'D';
-            Usart_Mgr.TXDBuf[38] = 'o';
-            Usart_Mgr.TXDBuf[40] = 'n';
-            Usart_Mgr.TXDBuf[42] = 'g';
-            Usart_Mgr.TXDBuf[44] = 'l';
-            Usart_Mgr.TXDBuf[46] = 'e';
-            Usart_Mgr.TXDBuf[48] = get_checksum(Usart_Mgr.TXDBuf + 4, Usart_Mgr.TXDBuf[3]);  // sum
+            set_24g_name_command(NUPHY_24G_NAME);
             break;
         }
 
