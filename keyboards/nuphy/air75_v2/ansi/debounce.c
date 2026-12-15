@@ -42,8 +42,10 @@ void early_user_debounce_init(void) {
     kb_config.debounce_release_ms = RELEASE_DEBOUNCE;
 }
 
-// we use num_rows rather than MATRIX_ROWS to support split keyboards
-void debounce_init(uint8_t num_rows) {
+void debounce_init(void) {
+    // QMK removed the num_rows parameter,
+    // but it is always MATRIX_ROWS.
+    const uint8_t num_rows = MATRIX_ROWS;
     // early_user_debounce_init();
 
     debounce_counters = malloc(num_rows * MATRIX_COLS * sizeof(debounce_counter_t));
@@ -60,8 +62,9 @@ void debounce_free(void) {
     debounce_counters = NULL;
 }
 
-bool debounce(matrix_row_t raw[], matrix_row_t cooked[], uint8_t num_rows, bool changed) {
-    bool updated_last = false;
+bool debounce(matrix_row_t raw[], matrix_row_t cooked[], bool changed) {
+    const uint8_t num_rows     = MATRIX_ROWS;
+    bool          updated_last = false;
     cooked_changed    = false;
 
     if (counters_need_update) {
