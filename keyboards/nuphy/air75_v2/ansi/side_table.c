@@ -302,12 +302,13 @@ const uint8_t colour_lib[9][3] =
     {0x00, 0x00, 0x00},
 };
 
-const uint8_t side_speed_tab[5][5] = {
+const uint8_t side_speed_tab[SIDE_MODE_COUNT][5] = {
     [SIDE_WAVE]   = {10, 14, 20, 28, 38}, //
     [SIDE_MIX]    = {10, 14, 20, 28, 38}, //
     [SIDE_STATIC] = {50, 50, 50, 50, 50}, //
     [SIDE_BREATH] = {10, 14, 20, 28, 38}, //
     [SIDE_OFF]    = {50, 50, 50, 50, 50}, //
+    [SIDE_RAINBOW_WAVE] = {10, 14, 20, 28, 38}, //
 };
 
 const uint8_t side_light_tab[6] = {

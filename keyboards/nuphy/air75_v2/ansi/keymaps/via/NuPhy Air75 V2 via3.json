@@ -119,7 +119,8 @@
                                 "Mix",
                                 "Static",
                                 "Breath",
-                                "Off"
+                                "Off",
+                                "Rainbow wave"
                             ]
                         },
                         {
@@ -141,7 +142,7 @@
                         },
                         {
                             "label": "Color",
-                            "showIf": "{id_side_light_mode} != 4",
+                            "showIf": "{id_side_light_mode} != 4 && {id_side_light_mode} != 5",
                             "type": "dropdown",
                             "content": [
                                 "id_side_light_color",
@@ -191,7 +192,8 @@
                                 "Mix",
                                 "Static",
                                 "Breath",
-                                "Off"
+                                "Off",
+                                "Rainbow wave"
                             ]
                         },
                         {
@@ -213,7 +215,7 @@
                         },
                         {
                             "label": "Color",
-                            "showIf": "{id_right_side_light_mode} != 4",
+                            "showIf": "{id_right_side_light_mode} != 4 && {id_right_side_light_mode} != 5",
                             "type": "dropdown",
                             "content": [
                                 "id_right_side_light_color",
