@@ -79,7 +79,7 @@
                     "Splash",
                     "MultiSplash",
                     "Solid Splash",
-                    "Solid MultiSplash"
+                    "Solid MultiSplash",
                     "Starlight",
                     "Starlight Dual Hue",
                     "Starlight Dual Sat",
@@ -509,6 +509,7 @@
                                 "id_toggle_detect_numlock_state",
                                 0,
                                 33
+                            ]
             }
           ]
         }
@@ -546,6 +547,7 @@
     { "name": "Link Timeout", "title": "RF Link Timeout", "shortName": "Link TO" },
     { "name": "Sleep Timeout", "title": "KB Sleep Timeout", "shortName": "Sleep TO" },
     { "name": "Win lock", "title": "Win lock" },
+    { "name": "Shift Grave", "title": "Shift + Grave (~)", "shortName": "Shift Grv" },
     { "name": "Right Side Bri +", "title": "Right Side Brightness +", "shortName": "R Side Bri+" },
     { "name": "Right Side Bri -", "title": "Right Side Brightness -", "shortName": "R Side Bri-" },
     { "name": "Right Side Mode", "title": "Right Side LED Mode", "shortName": "R Side Mode" },
@@ -569,6 +571,9 @@
         "name": "SLP TIME SHOW VAL",
         "title": "Show Sleep Timeout Value"
     },
+    { "name": "DEEP SLP TIME INCREASE", "title": "Increase Deep Sleep Timeout" },
+    { "name": "DEEP SLP TIME DECREASE", "title": "Decrease Deep Sleep Timeout" },
+    { "name": "DEEP SLP TIME SHOW VAL", "title": "Show Deep Sleep Timeout Value" },
     {
         "name": "Mac Globe",
         "title": "Mac Globe"
@@ -621,9 +626,9 @@
         "shortName": "Caps_Word"
     },
     {
-        "name": "Win_Lock\nTrigger",
-        "title": "Win_Lock",
-        "shortName": "Win_Lock"
+        "name": "Sleep\nNow",
+        "title": "Sleep Now (no effect in this firmware)",
+        "shortName": "Sleep_Now"
     },
     {
         "name": "Debounce\nType",
@@ -634,6 +639,6 @@
         "name": "Game\nMode",
         "title": "Trigger Game Mode",
         "shortName": "Game_Mode"
-    },
+    }
 ]
 }
