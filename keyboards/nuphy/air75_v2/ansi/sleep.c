@@ -126,6 +126,13 @@ void sleep_handle(void) {
                 break_all_key();
                 f_light_to_deep_sleep = 0;
                 enter_light_sleep();
+            } else {
+                // The host resumed before we got here, so we did not sleep: don't set
+                // f_wakeup_prepare below. Otherwise the next key press runs the wake-up
+                // path (remote wakeup to an awake host, break_all_key), and until then sleep
+                // checks and the side light (led_show) are paused. ryodeushii fixed this in
+                // 5ffb425f73 (sleep_policy.c).
+                return;
             }
         // if not USB
         // JinCao: don't deep sleep if charging on wireless, charging interrupts and wakes the MCU
