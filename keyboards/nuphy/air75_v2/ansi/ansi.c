@@ -868,12 +868,15 @@ bool rgb_matrix_indicators_kb(void) {
     // (from ryodeushii 54594a0057).
     if (rf_blink_cnt && dev_info.link_mode != LINK_USB) {
         uint8_t col = 4;
+        uint8_t g = 0, b = 0x80;
         if (dev_info.link_mode >= LINK_BT_1 && dev_info.link_mode <= LINK_BT_3) {
             col = dev_info.link_mode;
         } else if (dev_info.link_mode == LINK_RF_24) {
             col = 4;
+            g   = 0x80;
+            b   = 0;
         }
-        user_set_rgb_color(get_led_index(1, col), 0, 0, 0x80);
+        user_set_rgb_color(get_led_index(1, col), 0, g, b);
     }
     
     // Original
