@@ -864,7 +864,9 @@ bool rgb_matrix_indicators_kb(void) {
         user_set_rgb_color(30 - dev_info.link_mode, 0, 0, 0x80);
     }*/
     
-    if (rf_blink_cnt) {
+    // Don't blink in USB mode; switching can otherwise leave it blinking.
+    // (from ryodeushii 54594a0057).
+    if (rf_blink_cnt && dev_info.link_mode != LINK_USB) {
         uint8_t col = 4;
         if (dev_info.link_mode >= LINK_BT_1 && dev_info.link_mode <= LINK_BT_3) {
             col = dev_info.link_mode;
