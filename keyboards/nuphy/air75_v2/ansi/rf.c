@@ -126,6 +126,13 @@ static uint8_t get_repeat_interval(void) {
     return 25;
 }
 
+// True once uart_send_repeat_from_queue has taken a report from the queue, and
+// false again when the report buffers are reset or the queue runs empty. Until
+// then, its report_buff is left over from an earlier reconnect (or empty after
+// boot) and must not be sent. ryodeushii's queue rewrite (09db320a27) does the
+// same with queued_repair, also reset in clear_report_buffer.
+static bool queue_report_valid = false;
+
 /**
  * @brief Reset report buffers.
  */
@@ -133,6 +140,7 @@ void clear_report_buffer(void) {
     if (report_buff_a.cmd) memset(&report_buff_a.cmd, 0, sizeof(report_buffer_t));
     if (report_buff_b.cmd) memset(&report_buff_b.cmd, 0, sizeof(report_buffer_t));
     rf_queue.clear();
+    queue_report_valid = false;
 }
 
 /**
@@ -158,10 +166,26 @@ void uart_send_repeat_from_queue(void) {
         f_send_delay = dev_info.link_mode > 0 ? 3 : kb_config.rf_delay_step;
         if (dequeue_delay > f_send_delay * 200 + 80) {
             rf_queue.dequeue(&report_buff);
+            queue_report_valid = true;
         }
         dequeue_timer = timer_read32();
         // Repeat only keyboard reports. Extra reports actually repeat the keys.
         do_repeat = (report_buff.cmd == CMD_RPT_BYTE_KB || report_buff.cmd == CMD_RPT_BIT_KB);
+    }
+
+    // Only send a report taken from the queue since it was last cleared. Before,
+    // during adi4086's reconnect delay (dequeue_delay above), this resent the last
+    // report from an earlier reconnect, or an empty frame after boot, on every call
+    // with no limit, because of the commented-out repeat++ below. adi4086 sent it at
+    // most 24 times; jincao and ryodeushii have no delay, so never sent it.
+    // This send used to come after the block below; it moved up because that block
+    // clears queue_report_valid, and the last report from the queue must still go out.
+    // JinCao has >= 3, ryodeushii > 3
+    if (queue_report_valid && (report_buff.repeat == 0 || (do_repeat && timer_elapsed32(repeat_timer) > 3))) {
+        uart_send_report(report_buff.cmd, report_buff.buffer, report_buff.length);
+        // Commented out and comment by ryodeushii
+        // report_buff.repeat++; // FIXME: probably cause of non sleeping on conn timeout
+        repeat_timer = timer_read32();
     }
 
     // queue is empty, continue sending from standard process.
@@ -169,14 +193,6 @@ void uart_send_repeat_from_queue(void) {
         clear_report_buffer_and_queue();
         dequeue_delay = 0;
         if (do_repeat) report_buff_a = report_buff;
-    }
-
-    // JinCao has >= 3, ryodeushii > 3
-    if (report_buff.repeat == 0 || (do_repeat && timer_elapsed32(repeat_timer) > 3)) {
-        uart_send_report(report_buff.cmd, report_buff.buffer, report_buff.length);
-        // Commented out and comment by ryodeushii
-        // report_buff.repeat++; // FIXME: probably cause of non sleeping on conn timeout
-        repeat_timer = timer_read32();
     }
 }
 
