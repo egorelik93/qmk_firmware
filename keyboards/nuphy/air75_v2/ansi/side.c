@@ -266,6 +266,9 @@ void side_speed_control(uint8_t dir) {
  * @note  save to eeprom.
  */
 void side_colour_control(uint8_t dir) {
+    // Rainbow wave has no colour choice; leave the other modes' colour as it is.
+    if (kb_config.side_mode == SIDE_RAINBOW_WAVE) return;
+
     if (kb_config.side_mode != SIDE_WAVE) {
         if (kb_config.side_rgb) {
             kb_config.side_rgb    = 0;
@@ -309,14 +312,14 @@ void side_colour_control(uint8_t dir) {
 void side_mode_control(uint8_t dir) {
     if (dir) {
         kb_config.side_mode++;
-        if (kb_config.side_mode > SIDE_OFF) {
+        if (kb_config.side_mode >= SIDE_MODE_COUNT) {
             kb_config.side_mode = 0;
         }
     } else {
         if (kb_config.side_mode > 0) {
             kb_config.side_mode--;
         } else {
-            kb_config.side_mode = SIDE_OFF;
+            kb_config.side_mode = SIDE_MODE_COUNT - 1;
         }
     }
     side_play_point = 0;
@@ -593,6 +596,35 @@ static void side_wave_mode_show(void) {
             light_point_playing(1, 12, WAVE_TAB_LEN, &play_index);
             side_rgb_brightness(wave_data_tab[play_index]);
         }
+
+        side_rgb_brightness(side_light_tab[kb_config.side_light]);
+
+#ifdef SIDE_SEPARATE
+        side_rgb_set_color(side_led_index_tab[i][0], r_temp, g_temp, b_temp);
+#else
+        for (int j = 0; j < 2; j++) {
+            side_rgb_set_color(side_led_index_tab[i][j], r_temp, g_temp, b_temp);
+        }
+#endif
+    }
+}
+
+/**
+ * @brief  side_rainbow_wave_mode_show.
+ * @note   Like the rainbow wave mode, but spreads the whole colour wheel across
+ *         the strip (idea from ryodeushii dec73ffb6a, using our colour table).
+ */
+static void side_rainbow_wave_mode_show(void) {
+    uint8_t play_index;
+    light_point_playing(0, 1, FLOW_COLOUR_TAB_LEN, &side_play_point);
+
+    play_index = side_play_point;
+    for (int i = 0; i < SIDE_LINE; i++) {
+        r_temp = flow_rainbow_colour_tab[play_index][0];
+        g_temp = flow_rainbow_colour_tab[play_index][1];
+        b_temp = flow_rainbow_colour_tab[play_index][2];
+
+        light_point_playing(1, FLOW_COLOUR_TAB_LEN / SIDE_LINE, FLOW_COLOUR_TAB_LEN, &play_index);
 
         side_rgb_brightness(side_light_tab[kb_config.side_light]);
 
@@ -1217,6 +1249,9 @@ void side_led_show(void) {
                 break;
             case SIDE_OFF:
                 side_off_mode_show();
+                break;
+            case SIDE_RAINBOW_WAVE:
+                side_rainbow_wave_mode_show();
                 break;
         }
     }

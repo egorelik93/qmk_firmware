@@ -16,6 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <stdint.h>
+#include <string.h>
 #include "kb_util.h"
 #include "uart.h" // qmk uart.h
 #include "ansi.h"
@@ -43,7 +44,6 @@ bool f_wakeup_prepare  = 0;
 uint8_t  func_tab[32]     = {0};
 uint8_t  sync_lost        = 0;
 uint8_t  disconnect_delay = 0;
-bool     uart_repeat_flag = 0;
 uint32_t uart_rpt_timer   = 0;
 uint32_t dequeue_delay       = 0;
 
@@ -66,6 +66,46 @@ void    uart_init(uint32_t baud); // qmk uart.c
 void    uart_send_report(uint8_t report_type, uint8_t *report_buf, uint8_t report_size);
 void    uart_send_bytes(uint8_t *Buffer, uint32_t Length);
 uint8_t get_checksum(uint8_t *buf, uint8_t len);
+
+// Device names sent to the RF module, overridable from a keymap's config.h. Before
+// ryodeushii (cad44420ad, b6d20aad57) these were spelled out byte by byte in
+// uart_send_cmd(). Unlike ryodeushii's version, the separator is part of the Bluetooth
+// name rather than appended, so the default stays "NuPhy Air75 V2-" exactly.
+#ifndef NUPHY_BLE_NAME
+#    define NUPHY_BLE_NAME "NuPhy Air75 V2-"
+#endif
+#ifndef NUPHY_24G_NAME
+#    define NUPHY_24G_NAME "NuPhy Air75 V2 Dongle"
+#endif
+
+// Each command is TXDBuf[0..2] header, [3] data length, the data, then a checksum, and
+// must fit in UART_MAX_LEN.
+_Static_assert(6 + (sizeof(NUPHY_BLE_NAME) - 1) + 1 <= UART_MAX_LEN, "NUPHY_BLE_NAME is too long");
+_Static_assert(6 + (sizeof(NUPHY_24G_NAME) - 1) * 2 + 1 <= UART_MAX_LEN, "NUPHY_24G_NAME is too long");
+
+// Bluetooth name, ASCII: [4] = 1, [5] = name length, then the name.
+static void set_ble_name_command(const char *name) {
+    const uint8_t name_len = (uint8_t)strlen(name);
+    Usart_Mgr.TXDBuf[3]    = name_len + 2;
+    Usart_Mgr.TXDBuf[4]    = 1;
+    Usart_Mgr.TXDBuf[5]    = name_len;
+    memcpy(&Usart_Mgr.TXDBuf[6], name, name_len);
+    Usart_Mgr.TXDBuf[6 + name_len] = get_checksum(Usart_Mgr.TXDBuf + 4, Usart_Mgr.TXDBuf[3]);
+}
+
+// 2.4G dongle name, UTF-16LE: [4] = [3], [5] = 3 (fixed), then the name. The high bytes
+// are written as zero here; ryodeushii's version relied on uart_send_cmd()'s memset.
+static void set_24g_name_command(const char *name) {
+    const uint8_t name_len = (uint8_t)strlen(name);
+    Usart_Mgr.TXDBuf[3]    = name_len * 2 + 2;
+    Usart_Mgr.TXDBuf[4]    = Usart_Mgr.TXDBuf[3];
+    Usart_Mgr.TXDBuf[5]    = 3;
+    for (uint8_t i = 0; i < name_len; i++) {
+        Usart_Mgr.TXDBuf[6 + i * 2]     = (uint8_t)name[i];
+        Usart_Mgr.TXDBuf[6 + i * 2 + 1] = 0;
+    }
+    Usart_Mgr.TXDBuf[6 + name_len * 2] = get_checksum(Usart_Mgr.TXDBuf + 4, Usart_Mgr.TXDBuf[3]);
+}
 void    uart_receive_pro(void);
 void    break_all_key(void);
 
@@ -86,6 +126,13 @@ static uint8_t get_repeat_interval(void) {
     return 25;
 }
 
+// True once uart_send_repeat_from_queue has taken a report from the queue, and
+// false again when the report buffers are reset or the queue runs empty. Until
+// then, its report_buff is left over from an earlier reconnect (or empty after
+// boot) and must not be sent. ryodeushii's queue rewrite (09db320a27) does the
+// same with queued_repair, also reset in clear_report_buffer.
+static bool queue_report_valid = false;
+
 /**
  * @brief Reset report buffers.
  */
@@ -93,6 +140,7 @@ void clear_report_buffer(void) {
     if (report_buff_a.cmd) memset(&report_buff_a.cmd, 0, sizeof(report_buffer_t));
     if (report_buff_b.cmd) memset(&report_buff_b.cmd, 0, sizeof(report_buffer_t));
     rf_queue.clear();
+    queue_report_valid = false;
 }
 
 /**
@@ -118,10 +166,26 @@ void uart_send_repeat_from_queue(void) {
         f_send_delay = dev_info.link_mode > 0 ? 3 : kb_config.rf_delay_step;
         if (dequeue_delay > f_send_delay * 200 + 80) {
             rf_queue.dequeue(&report_buff);
+            queue_report_valid = true;
         }
         dequeue_timer = timer_read32();
         // Repeat only keyboard reports. Extra reports actually repeat the keys.
         do_repeat = (report_buff.cmd == CMD_RPT_BYTE_KB || report_buff.cmd == CMD_RPT_BIT_KB);
+    }
+
+    // Only send a report taken from the queue since it was last cleared. Before,
+    // during adi4086's reconnect delay (dequeue_delay above), this resent the last
+    // report from an earlier reconnect, or an empty frame after boot, on every call
+    // with no limit, because of the commented-out repeat++ below. adi4086 sent it at
+    // most 24 times; jincao and ryodeushii have no delay, so never sent it.
+    // This send used to come after the block below; it moved up because that block
+    // clears queue_report_valid, and the last report from the queue must still go out.
+    // JinCao has >= 3, ryodeushii > 3
+    if (queue_report_valid && (report_buff.repeat == 0 || (do_repeat && timer_elapsed32(repeat_timer) > 3))) {
+        uart_send_report(report_buff.cmd, report_buff.buffer, report_buff.length);
+        // Commented out and comment by ryodeushii
+        // report_buff.repeat++; // FIXME: probably cause of non sleeping on conn timeout
+        repeat_timer = timer_read32();
     }
 
     // queue is empty, continue sending from standard process.
@@ -129,14 +193,6 @@ void uart_send_repeat_from_queue(void) {
         clear_report_buffer_and_queue();
         dequeue_delay = 0;
         if (do_repeat) report_buff_a = report_buff;
-    }
-
-    // JinCao has >= 3, ryodeushii > 3
-    if (report_buff.repeat == 0 || (do_repeat && timer_elapsed32(repeat_timer) > 3)) {
-        uart_send_report(report_buff.cmd, report_buff.buffer, report_buff.length);
-        // Commented out and comment by ryodeushii
-        // report_buff.repeat++; // FIXME: probably cause of non sleeping on conn timeout
-        repeat_timer = timer_read32();
     }
 }
 
@@ -196,6 +252,10 @@ void rf_protocol_receive(void) {
             Usart_Mgr.RXDState = RX_DATA_ERR;
             return;
         } else if (Usart_Mgr.RXDLen > 4) {
+            if ((Usart_Mgr.RXDLen - 5) != RX_LEN) {
+                return;
+            }
+
             for (i = 0; i < RX_LEN; i++) {
                 check_sum += Usart_Mgr.RXDBuf[4 + i];
             }
@@ -386,54 +446,12 @@ uint8_t uart_send_cmd(uint8_t cmd, uint8_t wait_ack, uint8_t delayms) {
         }
 
         case CMD_SET_NAME: {
-            Usart_Mgr.TXDBuf[3]  = 17;
-            Usart_Mgr.TXDBuf[4]  = 1;
-            Usart_Mgr.TXDBuf[5]  = 15;
-            Usart_Mgr.TXDBuf[6]  = 'N';
-            Usart_Mgr.TXDBuf[7]  = 'u';
-            Usart_Mgr.TXDBuf[8]  = 'P';
-            Usart_Mgr.TXDBuf[9]  = 'h';
-            Usart_Mgr.TXDBuf[10] = 'y';
-            Usart_Mgr.TXDBuf[11] = ' ';
-            Usart_Mgr.TXDBuf[12] = 'A';
-            Usart_Mgr.TXDBuf[13] = 'i';
-            Usart_Mgr.TXDBuf[14] = 'r';
-            Usart_Mgr.TXDBuf[15] = '7';
-            Usart_Mgr.TXDBuf[16] = '5';
-            Usart_Mgr.TXDBuf[17] = ' ';
-            Usart_Mgr.TXDBuf[18] = 'V';
-            Usart_Mgr.TXDBuf[19] = '2';
-            Usart_Mgr.TXDBuf[20] = '-';
-            Usart_Mgr.TXDBuf[21] = get_checksum(Usart_Mgr.TXDBuf + 4, Usart_Mgr.TXDBuf[3]);
+            set_ble_name_command(NUPHY_BLE_NAME);
             break;
         }
 
         case CMD_SET_24G_NAME: {
-            Usart_Mgr.TXDBuf[3]  = 44;  // uart data len
-            Usart_Mgr.TXDBuf[4]  = 44;  // name valid len
-            Usart_Mgr.TXDBuf[5]  = 3;   // 固定
-            Usart_Mgr.TXDBuf[6]  = 'N';
-            Usart_Mgr.TXDBuf[8]  = 'u';
-            Usart_Mgr.TXDBuf[10] = 'P';
-            Usart_Mgr.TXDBuf[12] = 'h';
-            Usart_Mgr.TXDBuf[14] = 'y';
-            Usart_Mgr.TXDBuf[16] = ' ';
-            Usart_Mgr.TXDBuf[18] = 'A';
-            Usart_Mgr.TXDBuf[20] = 'i';
-            Usart_Mgr.TXDBuf[22] = 'r';
-            Usart_Mgr.TXDBuf[24] = '7';
-            Usart_Mgr.TXDBuf[26] = '5';
-            Usart_Mgr.TXDBuf[28] = ' ';
-            Usart_Mgr.TXDBuf[30] = 'V';
-            Usart_Mgr.TXDBuf[32] = '2';
-            Usart_Mgr.TXDBuf[34] = ' ';
-            Usart_Mgr.TXDBuf[36] = 'D';
-            Usart_Mgr.TXDBuf[38] = 'o';
-            Usart_Mgr.TXDBuf[40] = 'n';
-            Usart_Mgr.TXDBuf[42] = 'g';
-            Usart_Mgr.TXDBuf[44] = 'l';
-            Usart_Mgr.TXDBuf[46] = 'e';
-            Usart_Mgr.TXDBuf[48] = get_checksum(Usart_Mgr.TXDBuf + 4, Usart_Mgr.TXDBuf[3]);  // sum
+            set_24g_name_command(NUPHY_24G_NAME);
             break;
         }
 
@@ -476,9 +494,7 @@ uint8_t uart_send_cmd(uint8_t cmd, uint8_t wait_ack, uint8_t delayms) {
 
     f_uart_ack = 0;
 
-    uart_repeat_flag = 1;
     uart_send_bytes(Usart_Mgr.TXDBuf, Usart_Mgr.TXDBuf[3] + 5);
-    uart_repeat_flag = 0;
 
     if (wait_ack) {
         while (wait_ack--) {
@@ -586,39 +602,22 @@ void dev_sts_sync(void) {
  * @param Length data length
  */
 void uart_send_bytes(uint8_t *Buffer, uint32_t Length) {
-    if (uart_repeat_flag) {
-        for (uint8_t i = 0; i < uart_repeat_flag; i++)
-        {
-            Usart_Mgr.RXCmd = CMD_NULL; // reset before command sends.
-            // Restrict to one command per ms for stability?
-            if (timer_elapsed32(Usart_Mgr.TXLastCmdTm) < 1) {
-                wait_ms(1);
-            }
-            gpio_write_pin_low(NRF_WAKEUP_PIN);
-            wait_us(50);
-            uart_transmit(Buffer, Length);
-            wait_us(50 + Length * 32);
-            gpio_write_pin_high(NRF_WAKEUP_PIN);
-
-            wait_us(200);
-            Usart_Mgr.TXLastCmdTm = timer_read32();
-        }
-    } else {
-            Usart_Mgr.RXCmd = CMD_NULL; // reset before command sends.
-            // Restrict to one command per ms for stability?
-            if (timer_elapsed32(Usart_Mgr.TXLastCmdTm) < 1) {
-                wait_ms(1);
-            }
-            gpio_write_pin_low(NRF_WAKEUP_PIN);
-            wait_us(50);
-
-            uart_transmit(Buffer, Length);
-
-            wait_us(50 + Length * 32);
-            gpio_write_pin_high(NRF_WAKEUP_PIN);
-            wait_us(200);
-            Usart_Mgr.TXLastCmdTm = timer_read32();
+    // Nuphy sends reports 3 times here, but
+    // the repeat logic in uart_send_report_repeat
+    // created by JinCao and continued by ryodeushii
+    // is debatably more advanced.
+    Usart_Mgr.RXCmd = CMD_NULL; // reset before command sends.
+    // Restrict to one command per ms for stability?
+    if (timer_elapsed32(Usart_Mgr.TXLastCmdTm) < 1) {
+        wait_ms(1);
     }
+    gpio_write_pin_low(NRF_WAKEUP_PIN);
+    wait_us(50);
+    uart_transmit(Buffer, Length);
+    wait_us(50 + Length * 32);
+    gpio_write_pin_high(NRF_WAKEUP_PIN);
+    wait_us(200);
+    Usart_Mgr.TXLastCmdTm = timer_read32();
 }
 
 /**
@@ -664,11 +663,7 @@ void uart_send_report(uint8_t report_type, uint8_t *report_buf, uint8_t report_s
     memcpy(&Usart_Mgr.TXDBuf[4], report_buf, report_size);
     Usart_Mgr.TXDBuf[4 + report_size] = get_checksum(&Usart_Mgr.TXDBuf[4], report_size);
 
-    uart_repeat_flag = 3; // Was originally a flag, but now driving the number of repeats.
-
     uart_send_bytes(&Usart_Mgr.TXDBuf[0], report_size + 5);
-
-    uart_repeat_flag = 0;
 
     uart_rpt_timer = timer_read32(); // reset uart repeat timer.
 }

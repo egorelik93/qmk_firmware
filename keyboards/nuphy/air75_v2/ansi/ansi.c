@@ -863,14 +863,19 @@ bool rgb_matrix_indicators_kb(void) {
         user_set_rgb_color(30 - dev_info.link_mode, 0, 0, 0x80);
     }*/
     
-    if (rf_blink_cnt) {
+    // Don't blink in USB mode; switching can otherwise leave it blinking.
+    // (from ryodeushii 54594a0057).
+    if (rf_blink_cnt && dev_info.link_mode != LINK_USB) {
         uint8_t col = 4;
+        uint8_t g = 0, b = 0x80;
         if (dev_info.link_mode >= LINK_BT_1 && dev_info.link_mode <= LINK_BT_3) {
             col = dev_info.link_mode;
         } else if (dev_info.link_mode == LINK_RF_24) {
             col = 4;
+            g   = 0x80;
+            b   = 0;
         }
-        user_set_rgb_color(get_led_index(1, col), 0, 0, 0x80);
+        user_set_rgb_color(get_led_index(1, col), 0, g, b);
     }
     
     // Original
@@ -931,8 +936,6 @@ bool rgb_matrix_indicators_advanced_kb(uint8_t led_min, uint8_t led_max) {
             user_set_rgb_color(get_led_index(0, 14), 0x00, 0x80, 0x00);
         }
     }
-
-    user_set_rgb_color(RGB_MATRIX_LED_COUNT - 1, 0, 0, 0);
 
     if (kb_config.toggle_custom_keys_highlight) {
         uint8_t layer = get_highest_layer(layer_state);

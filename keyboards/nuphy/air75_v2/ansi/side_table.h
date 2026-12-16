@@ -29,7 +29,7 @@ extern const uint8_t breathe_data_tab[BREATHE_TAB_LEN];
 extern const uint8_t wave_data_tab[WAVE_TAB_LEN];
 extern const uint8_t flow_rainbow_colour_tab[FLOW_COLOUR_TAB_LEN][3];
 extern const uint8_t colour_lib[9][3];
-extern const uint8_t side_speed_tab[5][5];
+extern const uint8_t side_speed_tab[SIDE_MODE_COUNT][5];
 extern const uint8_t side_light_tab[6];
 extern const uint8_t side_led_index_tab[SIDE_LINE][2];
 extern const uint8_t bat_percent_tab[6][3];

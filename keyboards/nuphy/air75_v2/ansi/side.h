@@ -45,6 +45,10 @@ enum {
     SIDE_STATIC,
     SIDE_BREATH,
     SIDE_OFF,
+    // Added after SIDE_OFF so saved mode numbers keep their meaning
+    // (ryodeushii dec73ffb6a).
+    SIDE_RAINBOW_WAVE,
+    SIDE_MODE_COUNT
 } side_effects;
 
 // from side_right.c
